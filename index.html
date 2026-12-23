@@ -869,9 +869,9 @@
       >
     </div>
 
-    <div class="form-text">
-      Select the date and time when the job was received.
-    </div>
+<div class="form-text">
+  Select the date and time when the job was received.
+</div>
   </div>
 
   <!-- Available Start Time -->
@@ -1082,24 +1082,6 @@
   Public Holidays
 </div>
 
-<div class="row g-3 mb-3">
-  <div class="col-md-4">
-    <label for="holidayYear" class="form-label">
-      Holiday Year
-    </label>
-
-    <select id="holidayYear" class="form-select">
-      <option value="2026">2026</option>
-      <option value="2027">2027</option>
-      <option value="2028">2028</option>
-    </select>
-
-    <div class="form-text">
-      Select the year to manage public holidays.
-    </div>
-  </div>
-</div>
-
 <div class="holiday-panel mb-4">
   <div class="holiday-panel-content">
     <div class="row g-3">
@@ -1119,9 +1101,10 @@
           >
         </div>
 
-        <div class="form-text">
-          Select all public holidays for the selected year.
-        </div>
+  <div class="form-text">
+  Select public holidays across multiple years.
+  All selected dates will be included in TAT calculations.
+</div>
       </div>
 
       <div class="col-md-4 d-flex align-items-end">
@@ -1397,11 +1380,14 @@ const firebaseConfig = {
  *       0: "2026-01-01"
  *       1: "2026-10-19"
  */
-const HOLIDAY_DATABASE_PATH =
+const ALL_HOLIDAYS_DATABASE_PATH =
+  "settings/publicHolidaysAllYears";
+
+const LEGACY_HOLIDAYS_DATABASE_PATH =
   "settings/publicHolidays";
 
-const HOLIDAY_YEAR_DATABASE_PATH = year =>
-  `settings/publicHolidaysByYear/${year}`;
+const LEGACY_HOLIDAYS_BY_YEAR_PATH =
+  "settings/publicHolidaysByYear";
   
 let realtimeDatabase = null;
 let firebaseReady = false;
@@ -1461,24 +1447,8 @@ function cloneDate(date) {
       return day === 0 || day === 6;
     }
 
-const holidaysByYear = {};
-
 function isPublicHoliday(date) {
-  const year = date.getFullYear();
-
-  if (
-    !Object.hasOwn(holidaysByYear, year) ||
-    holidaysByYearStatus[year] !== "saved"
-  ) {
-    throw new Error(
-      "Public holidays for " +
-      year +
-      " have not been loaded from Firebase. " +
-      "Please configure and save the holidays for this year."
-    );
-  }
-
-  return holidaysByYear[year].includes(
+  return selectedHolidays.includes(
     toLocalDateString(date)
   );
 }
@@ -2133,61 +2103,65 @@ function getHongKongYear() {
   );
 }
 
-const HOLIDAY_YEAR = getHongKongYear();
+const ALL_HOLIDAYS_CACHE_KEY =
+  "tatSelectedHolidays_AllYears";
 
-let selectedHolidayYear = HOLIDAY_YEAR;
+function isValidHolidayDate(value) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
+    return false;
+  }
 
-const holidaysByYearStatus = {};
+  const parts = value.split("-");
 
-function getHolidayCacheKey(year) {
-  return "tatSelectedHolidays_" + year;
-}
+  const year = Number(parts[0]);
+  const month = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
 
-function isHolidayInYear(value, year) {
+  const date = new Date(
+    year,
+    month,
+    day
+  );
+
   return (
-    typeof value === "string" &&
-    isValidHolidayDate(value) &&
-    value.startsWith(year + "-")
+    date.getFullYear() === year &&
+    date.getMonth() === month &&
+    date.getDate() === day
   );
 }
 
-function normalizeHolidayDates(dates, year) {
+function normalizeAllHolidayDates(dates) {
   return [
     ...new Set(
       dates
-        .map(function (date) {
-          return String(date).trim();
-        })
-        .filter(function (date) {
-          return isHolidayInYear(date, year);
-        })
+        .filter(isValidHolidayDate)
     )
   ].sort();
 }
 
-function readCachedHolidays(year) {
-  try {
-    const cached = JSON.parse(
-      localStorage.getItem(
-        getHolidayCacheKey(year)
-      ) || "[]"
-    );
+let selectedHolidays = [];
 
-    return Array.isArray(cached)
-      ? normalizeHolidayDates(cached, year)
-      : [];
-  } catch (error) {
-    console.warn(
-      "Unable to read cached holidays:",
-      error
-    );
+try {
+  const cached = JSON.parse(
+    localStorage.getItem(
+      ALL_HOLIDAYS_CACHE_KEY
+    ) || "[]"
+  );
 
-    return [];
+  if (Array.isArray(cached)) {
+    selectedHolidays =
+      normalizeAllHolidayDates(cached);
   }
+} catch (error) {
+  console.warn(
+    "Unable to load cached holidays:",
+    error
+  );
 }
-
-let selectedHolidays =
-  readCachedHolidays(selectedHolidayYear);
+  
 function parseDateTime(value) {
   if (!value) {
     return null;
@@ -3083,125 +3057,32 @@ enableSmartTimeInput(receivedPicker);
 enableSmartTimeInput(availablePicker);
 enableSmartTimeInput(clientTatPicker);
       
-const holidayPicker = flatpickr(
-  "#holidayDate",
-  {
-    mode: "multiple",
-    enableTime: false,
-    dateFormat: "Y-m-d",
+const holidayPicker = flatpickr("#holidayDate", {
+  mode: "multiple",
+  enableTime: false,
+  dateFormat: "Y-m-d",
+  conjunction: ", ",
+  allowInput: false,
+  defaultDate: selectedHolidays,
 
-    minDate: selectedHolidayYear + "-01-01",
-    maxDate: selectedHolidayYear + "-12-31",
+  onChange: function (selectedDates) {
+    selectedHolidays = normalizeAllHolidayDates(
+      selectedDates.map(function (date) {
+        return toLocalDateString(date);
+      })
+    );
 
-    conjunction: ", ",
-    allowInput: false,
-    defaultDate: selectedHolidays,
+    holidaysDirty = true;
 
-    onChange: function (selectedDates) {
-      selectedHolidays = normalizeHolidayDates(
-        selectedDates.map(function (date) {
-          return toLocalDateString(date);
-        }),
-        selectedHolidayYear
-      );
+    saveHolidaysToLocalStorage();
+    renderHolidayTags();
 
-      holidaysByYear[selectedHolidayYear] = [
-        ...selectedHolidays
-      ];
-
-      holidaysByYearStatus[selectedHolidayYear] =
-        "draft";
-
-      saveHolidaysToLocalStorage();
-      renderHolidayTags();
-
-      showFirebaseStatus(
-        "Holiday changes are not saved online. Click Save Online.",
-        "warning"
-      );
-    }
+    showFirebaseStatus(
+      "Holiday changes are not saved online. Click Save Online.",
+      "warning"
+    );
   }
-);
-
-const holidayYearSelect =
-  document.getElementById("holidayYear");
-
-holidayYearSelect.value =
-  String(selectedHolidayYear);
-
-holidayYearSelect.addEventListener(
-  "change",
-  async function () {
-    const year = Number(this.value);
-
-    if (
-      !Number.isInteger(year) ||
-      year < 2026 ||
-      year > 2028
-    ) {
-      this.value =
-        String(selectedHolidayYear);
-      return;
-    }
-
-    this.disabled = true;
-
-    try {
-      await loadHolidaysForYear(year, true);
-
-      selectedHolidayYear = year;
-
-      selectedHolidays = [
-        ...holidaysByYear[year]
-      ];
-
-      holidayPicker.clear(false);
-
-      holidayPicker.set(
-        "minDate",
-        year + "-01-01"
-      );
-
-      holidayPicker.set(
-        "maxDate",
-        year + "-12-31"
-      );
-
-      holidayPicker.setDate(
-        selectedHolidays,
-        false
-      );
-
-      renderHolidayTags();
-
-      if (holidaysByYearStatus[year] === "saved") {
-        showFirebaseStatus(
-          "Public holidays for " +
-            year +
-            " loaded successfully.",
-          "success"
-        );
-      } else {
-        showFirebaseStatus(
-          "Holiday draft for " +
-            year +
-            " is ready. Please add holidays and click Save Online.",
-          "warning"
-        );
-      }
-    } catch (error) {
-      showFirebaseStatus(
-        error.message,
-        "danger"
-      );
-
-      this.value =
-        String(selectedHolidayYear);
-    } finally {
-      this.disabled = false;
-    }
-  }
-);
+});
       
   /*
    * Open the corresponding calendar when its calendar icon is clicked.
@@ -3372,7 +3253,7 @@ if (!selectedHolidays.length) {
 function saveHolidaysToLocalStorage() {
   try {
     localStorage.setItem(
-      getHolidayCacheKey(selectedHolidayYear),
+      ALL_HOLIDAYS_CACHE_KEY,
       JSON.stringify(selectedHolidays)
     );
   } catch (error) {
@@ -3410,57 +3291,80 @@ function showFirebaseStatus(message, type = "muted") {
   }
 }
 
-function isValidHolidayDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
+/*
+ * Unified Public Holiday Management
+ *
+ * All years are stored together.
+ * Legacy Firebase records are preserved.
+ */
+
+let holidaysOnlineLoaded = false;
+let holidaysDirty = false;
+
+function extractHolidayDates(data) {
+  if (!data) {
+    return [];
   }
 
-  const parts = value.split("-");
-  const year = Number(parts[0]);
-  const month = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
+  if (Array.isArray(data)) {
+    return normalizeAllHolidayDates(data);
+  }
 
-  const date = new Date(
-    year,
-    month,
-    day,
-    0,
-    0,
-    0,
-    0
+  if (typeof data !== "object") {
+    return [];
+  }
+
+  const dates = data.dates ?? data.holidays;
+
+  if (Array.isArray(dates)) {
+    return normalizeAllHolidayDates(dates);
+  }
+
+  if (dates && typeof dates === "object") {
+    return normalizeAllHolidayDates(
+      Object.values(dates)
+    );
+  }
+
+  const directDates = Object.keys(data).filter(
+    function (key) {
+      return (
+        isValidHolidayDate(key) &&
+        data[key] === true
+      );
+    }
   );
 
-  return (
-    date.getFullYear() === year &&
-    date.getMonth() === month &&
-    date.getDate() === day
+  return normalizeAllHolidayDates(directDates);
+}
+  
+function mergeHolidayDates(...groups) {
+  return normalizeAllHolidayDates(
+    groups.flat()
   );
 }
 
-async function loadHolidaysOnline() {
-  const year = selectedHolidayYear;
+function applyHolidayDates(dates) {
+  selectedHolidays =
+    normalizeAllHolidayDates(dates);
 
+  holidayPicker.setDate(
+    selectedHolidays,
+    false
+  );
+
+  saveHolidaysToLocalStorage();
+  renderHolidayTags();
+}
+
+async function loadHolidaysOnline() {
   renderHolidayTags();
 
   if (!firebaseReady || !realtimeDatabase) {
-    holidaysByYear[year] =
-      readCachedHolidays(year);
-
-    holidaysByYearStatus[year] = "draft";
-
-    selectedHolidays = [
-      ...holidaysByYear[year]
-    ];
-
-    holidayPicker.setDate(
-      selectedHolidays,
-      false
-    );
-
-    renderHolidayTags();
+    holidaysOnlineLoaded = false;
 
     showFirebaseStatus(
-      "Firebase is unavailable. Local holiday draft is displayed.",
+      "Firebase unavailable. Local holidays are displayed, but online data could not be verified.",
       "warning"
     );
 
@@ -3468,216 +3372,102 @@ async function loadHolidaysOnline() {
   }
 
   showFirebaseStatus(
-    "Loading public holidays for " +
-      year +
-      "...",
+    "Loading public holidays...",
     "muted"
   );
 
   try {
-    await loadHolidaysForYear(year, true);
+    const unifiedSnapshot =
+      await realtimeDatabase
+        .ref(ALL_HOLIDAYS_DATABASE_PATH)
+        .once("value");
 
-    if (
-      year === 2026 &&
-      holidaysByYearStatus[year] === "draft"
-    ) {
-      const oldSnapshot =
-        await realtimeDatabase
-          .ref(HOLIDAY_DATABASE_PATH)
-          .once("value");
+    if (unifiedSnapshot.exists()) {
+      const dates = extractHolidayDates(
+        unifiedSnapshot.val()
+      );
 
-      if (oldSnapshot.exists()) {
-        const oldData = oldSnapshot.val();
+      applyHolidayDates(dates);
 
-        if (
-          oldData &&
-          Number(oldData.year) === year
-        ) {
-          let oldDates = [];
+      holidaysOnlineLoaded = true;
+      holidaysDirty = false;
 
-          if (Array.isArray(oldData.dates)) {
-            oldDates = oldData.dates;
-          } else if (
-            oldData.dates &&
-            typeof oldData.dates === "object"
-          ) {
-            oldDates = Object.values(
-              oldData.dates
-            );
-          }
-
-          holidaysByYear[year] =
-            normalizeHolidayDates(
-              oldDates,
-              year
-            );
-        }
-      }
-    }
-
-    selectedHolidays = [
-      ...holidaysByYear[year]
-    ];
-
-    holidayPicker.setDate(
-      selectedHolidays,
-      false
-    );
-
-    saveHolidaysToLocalStorage();
-    renderHolidayTags();
-
-    if (holidaysByYearStatus[year] === "saved") {
       showFirebaseStatus(
-        selectedHolidays.length +
-          " holiday(s) loaded for " +
-          year +
-          ".",
+        dates.length +
+          " holiday(s) loaded from Firebase.",
         "success"
       );
-    } else {
-      showFirebaseStatus(
-        "Holiday draft for " +
-          year +
-          " loaded. Please review and click Save Online.",
-        "warning"
-      );
+
+      return;
     }
-  } catch (error) {
-    holidaysByYearStatus[year] = "draft";
+
+    /*
+     * No unified data yet.
+     * Recover holidays from both legacy locations.
+     */
+    const [
+      legacySnapshot,
+      byYearSnapshot
+    ] = await Promise.all([
+      realtimeDatabase
+        .ref(LEGACY_HOLIDAYS_DATABASE_PATH)
+        .once("value"),
+
+      realtimeDatabase
+        .ref(LEGACY_HOLIDAYS_BY_YEAR_PATH)
+        .once("value")
+    ]);
+
+    const legacyDates = extractHolidayDates(
+      legacySnapshot.val()
+    );
+
+    const byYearData =
+      byYearSnapshot.val() || {};
+
+    const yearlyDates = [];
+
+    Object.values(byYearData).forEach(
+      function (record) {
+        yearlyDates.push(
+          ...extractHolidayDates(record)
+        );
+      }
+    );
+
+    const mergedDates = mergeHolidayDates(
+      selectedHolidays,
+      legacyDates,
+      yearlyDates
+    );
+
+    applyHolidayDates(mergedDates);
+
+    holidaysOnlineLoaded = true;
+    holidaysDirty = true;
 
     showFirebaseStatus(
-      "Unable to load holidays: " +
+      mergedDates.length +
+        " holiday(s) recovered. Review the list and click Save Online to complete migration.",
+      "warning"
+    );
+
+  } catch (error) {
+    holidaysOnlineLoaded = false;
+
+    console.error(
+      "Unable to load holidays:",
+      error
+    );
+
+    showFirebaseStatus(
+      "Unable to load online holidays: " +
         error.message,
       "danger"
     );
   }
 }
-
-async function loadHolidaysForYear(
-  year,
-  allowEmpty = false
-) {
-
-  if (
-    allowEmpty &&
-    holidaysByYearStatus[year] === "draft" &&
-    Object.hasOwn(holidaysByYear, year)
-  ) {
-    return;
-  }
   
-  if (
-    holidaysByYearStatus[year] === "saved" &&
-    Object.hasOwn(holidaysByYear, year)
-  ) {
-    return;
-  }
-
-  if (!firebaseReady || !realtimeDatabase) {
-    if (allowEmpty) {
-      holidaysByYear[year] =
-        readCachedHolidays(year);
-
-      holidaysByYearStatus[year] = "draft";
-      return;
-    }
-
-    throw new Error(
-      "Firebase is unavailable. " +
-      "Cannot verify public holidays for " +
-      year +
-      "."
-    );
-  }
-
-  const snapshot = await realtimeDatabase
-    .ref(HOLIDAY_YEAR_DATABASE_PATH(year))
-    .once("value");
-
-  if (!snapshot.exists()) {
-    if (allowEmpty) {
-      holidaysByYear[year] =
-        readCachedHolidays(year);
-
-      holidaysByYearStatus[year] = "draft";
-      return;
-    }
-
-    throw new Error(
-      "Public holidays for " +
-      year +
-      " have not been configured. " +
-      "Please select this year, add its holidays and click Save Online."
-    );
-  }
-
-  const data = snapshot.val();
-
-  if (
-    !data ||
-    Number(data.year) !== year ||
-    !Array.isArray(data.dates)
-  ) {
-    throw new Error(
-      "Invalid public holiday data for " +
-      year +
-      "."
-    );
-  }
-
-  holidaysByYear[year] =
-    normalizeHolidayDates(
-      data.dates,
-      year
-    );
-
-  holidaysByYearStatus[year] = "saved";
-}
-
-      async function preloadHolidaysForCalculation(
-  receivedDate,
-  startDate,
-  requiredHours,
-  bufferHours,
-  clientTat
-) {
-  const totalHours =
-    requiredHours + bufferHours;
-
-  const estimatedCalendarDays =
-    Math.ceil(totalHours / 13) * 4 + 30;
-
-  const estimatedEnd =
-    cloneDate(startDate);
-
-  estimatedEnd.setDate(
-    estimatedEnd.getDate() +
-    estimatedCalendarDays
-  );
-
-  const years = [
-    receivedDate.getFullYear(),
-    startDate.getFullYear(),
-    estimatedEnd.getFullYear()
-  ];
-
-  if (clientTat) {
-    years.push(clientTat.getFullYear());
-  }
-
-  const firstYear = Math.min(...years);
-  const lastYear = Math.max(...years);
-
-  for (
-    let year = firstYear;
-    year <= lastYear;
-    year++
-  ) {
-    await loadHolidaysForYear(year, false);
-  }
-}
-      
 async function saveHolidaysOnline() {
   if (
     holidayDataLoading ||
@@ -3688,94 +3478,83 @@ async function saveHolidaysOnline() {
 
   if (!firebaseReady || !realtimeDatabase) {
     showFirebaseStatus(
-      "Firebase is unavailable. Holidays cannot be saved online.",
+      "Firebase unavailable. Cannot save holidays online.",
       "danger"
     );
+
+    return;
+  }
+
+  if (!holidaysOnlineLoaded) {
+    showFirebaseStatus(
+      "Online holidays have not been loaded successfully. Saving is blocked to protect existing records.",
+      "danger"
+    );
+
     return;
   }
 
   const holidayPanel =
     document.querySelector(".holiday-panel");
 
+  const datesToSave =
+    normalizeAllHolidayDates(
+      selectedHolidays
+    );
+
   holidayPicker.close();
 
   holidayPanel.inert = true;
+
   saveHolidaysBtn.disabled = true;
   clearHolidaysBtn.disabled = true;
-  holidayYearSelect.disabled = true;
-
-  const year = selectedHolidayYear;
 
   try {
-    if (
-      selectedHolidays.some(function (date) {
-        return !isHolidayInYear(date, year);
-      })
-    ) {
-      throw new Error(
-        "Please select valid holiday dates within " +
-          year +
-          " only."
-      );
-    }
-
-    const datesToSave =
-      normalizeHolidayDates(
-        selectedHolidays,
-        year
-      );
-
     showFirebaseStatus(
-      "Saving holidays for " +
-        year +
-        "...",
+      "Saving all public holidays...",
       "muted"
     );
 
-    await realtimeDatabase
-      .ref(HOLIDAY_YEAR_DATABASE_PATH(year))
-      .update({
-        year: year,
-        dates: datesToSave,
-        holidays: datesToSave,
-        updatedAt:
-          firebase.database.ServerValue.TIMESTAMP
-      });
+ await realtimeDatabase
+  .ref(ALL_HOLIDAYS_DATABASE_PATH)
+  .set({
+    version: 2,
+    dates: datesToSave,
+    holidayCount: datesToSave.length,
+    updatedAt:
+      firebase.database.ServerValue.TIMESTAMP
+  });
 
-    selectedHolidays = [
-      ...datesToSave
-    ];
+    applyHolidayDates(datesToSave);
 
-    holidaysByYear[year] = [
-      ...datesToSave
-    ];
-
-    holidaysByYearStatus[year] = "saved";
-
-    saveHolidaysToLocalStorage();
-    renderHolidayTags();
+    holidaysDirty = false;
 
     showFirebaseStatus(
       datesToSave.length +
-        " holiday(s) saved online for " +
-        year +
-        ".",
+        " holiday(s) saved online successfully.",
       "success"
     );
+
   } catch (error) {
+    console.error(
+      "Unable to save holidays:",
+      error
+    );
+
     showFirebaseStatus(
       "Unable to save holidays: " +
         error.message,
       "danger"
     );
+
   } finally {
     holidayPanel.inert = false;
+
     saveHolidaysBtn.disabled = false;
     clearHolidaysBtn.disabled = false;
-    holidayYearSelect.disabled = false;
   }
 }
-
+  
       saveHolidaysBtn.addEventListener(
   "click",
   function () {
@@ -3790,24 +3569,18 @@ clearHolidaysBtn.addEventListener(
 
     holidayPicker.clear(false);
 
-    holidaysByYear[selectedHolidayYear] = [];
-
-    holidaysByYearStatus[selectedHolidayYear] =
-      "draft";
+    holidaysDirty = true;
 
     saveHolidaysToLocalStorage();
     renderHolidayTags();
 
     showFirebaseStatus(
-      "Holidays cleared locally for " +
-        selectedHolidayYear +
-        ". Click Save Online to update Firebase.",
+      "All holidays cleared locally. Click Save Online to update Firebase.",
       "warning"
     );
   }
 );
 
-      
 async function initializeHolidayData() {
   const holidayPanel =
     document.querySelector(".holiday-panel");
@@ -3860,21 +3633,18 @@ holidayTags.addEventListener(
     const date = button.dataset.date;
 
     selectedHolidays =
-      selectedHolidays.filter(function (item) {
-        return item !== date;
-      });
+      selectedHolidays.filter(
+        function (item) {
+          return item !== date;
+        }
+      );
 
     holidayPicker.setDate(
       selectedHolidays,
       false
     );
 
-    holidaysByYear[selectedHolidayYear] = [
-      ...selectedHolidays
-    ];
-
-    holidaysByYearStatus[selectedHolidayYear] =
-      "draft";
+    holidaysDirty = true;
 
     saveHolidaysToLocalStorage();
     renderHolidayTags();
@@ -3976,9 +3746,6 @@ resetFormBtn.addEventListener(
      * Both client request checkboxes become unchecked.
      */
 form.reset();
-
-holidayYearSelect.value =
-  String(selectedHolidayYear);
 
 updateTaskTypeOptions();
 hideAaLevelSection();
@@ -4109,12 +3876,6 @@ try {
   if (holidayDataLoading) {
     throw new Error(
       "Public holidays are still loading. Please wait before calculating."
-    );
-  }
-
-  if (getHongKongYear() !== HOLIDAY_YEAR) {
-    throw new Error(
-      "The holiday year has changed. Please reload the page and confirm the new year's public holidays before calculating."
     );
   }
 
@@ -4260,7 +4021,16 @@ if (
         "Please provide the Client Requested TAT."
       );
     }
-
+  
+if (
+  clientRequestsTat.checked &&
+  clientTat < availableStartTime
+) {
+  throw new Error(
+    "Client Requested TAT cannot be earlier than Available Start Time."
+  );
+}
+  
     /*
      * Parse dates.
      */
@@ -4334,13 +4104,11 @@ if (
      */
     const requiredHours = originalRequiredHours;
 
-await preloadHolidaysForCalculation(
-  receivedDateTime,
-  availableStartTime,
-  requiredHours,
-  bufferHours,
-  clientTat
-);
+if (!holidaysOnlineLoaded) {
+  throw new Error(
+    "Public holidays could not be verified online. Please reload the page before calculating."
+  );
+}
 
     const skippedDates = new Set();
 
